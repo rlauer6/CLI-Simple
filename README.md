@@ -56,10 +56,18 @@
     * [With no names](#with-no-names)
   * [init](#init)
 * [USING PACKAGE VARIABLES](#using-package-variables)
+* [COMMAND DECLARATIONS](#command-declarations)
+  * [Traditional Declarations](#traditional-declarations)
+  * [Extended Declarations](#extended-declarations)
+  * [Command Attributes](#command-attributes)
 * [COMMAND LINE OPTIONS](#command-line-options)
   * [Getopt::Long Configuration](#getoptlong-configuration)
 * [OPTION DECLARATIONS AND VALIDATION](#option-declarations-and-validation)
+  * [Option Types](#option-types)
+  * [Type Inference](#type-inference)
+  * [Option Attributes](#option-attributes)
   * [Validation](#validation)
+  * [Collection Options](#collection-options)
   * [Finalization](#finalization)
   * [Reading File Options](#reading-file-options)
 * [COMMAND ARGUMENTS](#command-arguments)
@@ -243,7 +251,7 @@ with application-ready values.
 
 # VERSION
 
-This documentation refers to version 2.6.0.
+This documentation refers to version 2.7.0.
 
 # FEATURES
 
@@ -1299,20 +1307,9 @@ name and its arguments._
 
 - commands (required)
 
-    A hash mapping command names to either a subroutine reference or an
-    array reference.
-
-    If an array reference is used, the first element must be a subroutine
-    reference and the second should be a valid log level. (See
-    ["Per Command Log Levels"](#per-command-log-levels).)
-
-    Example:
-
-        {
-          send          => \&send_message,
-          receive       => \&receive_message,
-          list_messages => [ \&list_messages, 'error' ],
-        }
+    A hash reference mapping command names to code references, array
+    references, extended hash-reference declarations, or command aliases.
+    See ["COMMAND DECLARATIONS"](#command-declarations) for the supported forms and attributes.
 
     If your script does not use command names, you may set a `default` key
     to the subroutine or method to run:
@@ -1441,7 +1438,7 @@ To replace the argument list, pass an array reference or a list.
     commands
     commands(command, handler)
 
-Returns the command dispatch hash supplied to the constructor.
+Returns the normalized command dispatch hash.
 When called with a command name and handler, adds the command
 to the dispatch hash. `handler` must be a code reference.
 
@@ -1569,6 +1566,65 @@ The corresponding package variables are `$DEFAULT_OPTIONS`,
       bar => \&bar,
     };
 
+# COMMAND DECLARATIONS
+
+## Traditional Declarations
+
+The `commands` constructor argument maps command names to handlers.
+A handler may be a code reference or an array reference containing a
+code reference followed by a log level. A string names another command
+and serves as an alias.
+
+    commands => {
+      start  => \&cmd_start,
+      stop   => [ \&cmd_stop, 'debug' ],
+      status => \&cmd_status,
+      s      => 'status',
+    },
+
+See ["ALIASING OPTIONS AND COMMANDS"](#aliasing-options-and-commands) for alias resolution.
+
+## Extended Declarations
+
+As of version 2.7.0, a command can also be declared using a hash
+reference containing its handler and optional metadata. Traditional
+and extended declarations can coexist in the same commands hash.
+
+    commands => {
+      start => {
+        command     => \&cmd_start,
+        description => 'Start the application',
+        log_level   => 'info',
+      },
+      stop => \&cmd_stop,
+      s    => 'start',
+    },
+
+## Command Attributes
+
+- `command`
+
+    Required. A code reference implementing the command.
+
+- `description`
+
+    Optional scalar description of the command. Descriptions are retained
+    as metadata for future help generation. They do not automatically
+    appear in help output.
+
+- `log_level`
+
+    Optional scalar log level for the command. See
+    ["Per Command Log Levels"](#per-command-log-levels) for supported levels and precedence.
+
+Unknown attributes, missing or invalid handlers, and reference values
+for `description` or `log_level` cause an exception during
+normalization. Extended declarations are normalized to the traditional
+dispatch forms; the supplied declarations are not modified.
+
+These declarations apply to the programmatic constructor argument, not
+to command entries in a YAML manifest.
+
 # COMMAND LINE OPTIONS
 
 Command-line options are defined using [Getopt::Long](https://metacpan.org/pod/Getopt%3A%3ALong)-style
@@ -1645,30 +1701,150 @@ keys are option specifications and whose values describe the options:
       },
     },
 
-Option types are inferred from the [Getopt::Long](https://metacpan.org/pod/Getopt%3A%3ALong) specification.
-The `type` attribute can specify additional semantics, such as
-`file` or `directory`.
+Traditional array-reference declarations remain supported. Types are
+inferred and validated for both forms. In an extended declaration, an
+empty hash reference is sufficient when no additional attributes are
+needed.
 
-Validation occurs after command-line options, option providers,
-and defaults have been resolved. Consequently, all option values
-are subject to the same constraints regardless of their source.
+## Option Types
 
-An option is optional by default. Setting `required => 1`
-requires a defined value after resolution. An undefined optional
-value is not validated or finalized.
+The following validation types are supported:
+
+- `string`
+
+    A scalar string. Inferred from `=s` or `:s`.
+
+- `integer`
+
+    A signed or unsigned integer. Inferred from `=i`, `:i`, or the
+    incremental counter suffix `+`.
+
+- `number`
+
+    A signed or unsigned decimal number, optionally with an exponent.
+    Inferred from `=f` or `:f`.
+
+- `boolean`
+
+    Inferred from a bare option name (with optional aliases) or the
+    negatable option suffix `!`. Validation accepts signed or unsigned
+    integers, not just zero and one. This also applies to values supplied
+    by providers or defaults.
+
+- `file`
+
+    A pathname identifying an existing regular file (Perl's `-f` test).
+    Declare this type explicitly, normally with a string specification.
+    Use `string` instead for an output pathname that need not yet exist.
+
+- `directory`
+
+    A pathname identifying an existing directory (Perl's `-d` test).
+    Declare this type explicitly, normally with a string specification.
+
+## Type Inference
+
+[Getopt::Long](https://metacpan.org/pod/Getopt%3A%3ALong) determines how command-line values are parsed. The
+`type` attribute determines how resolved values are validated; it does
+not change the parsing specification.
+
+An explicit type may match the inferred type or refine `string` to
+`file` or `directory`, or `integer` to `number`. Other combinations
+cause an exception. For example:
+
+    'config|c=s' => { type => 'file' },
+    'count=i'    => { type => 'number' },
+
+The latter declaration still parses command-line values as integers.
+If a specification has no recognized suffix or bare-option form, no
+type is inferred. An explicit supported type may still be supplied.
+Without a type, scalar values are still checked for definedness and
+references, and any applicable declared constraints are enforced.
+
+## Option Attributes
+
+- `description`
+
+    Human-readable option metadata reserved for future help generation.
+
+- `type`
+
+    Explicit validation type, as described above.
+
+- `required`
+
+    `0` or `1`. If enabled, the resolved option must be defined. Zero
+    and the empty string satisfy this constraint, subject to other rules.
+
+- `min`, `max`
+
+    Inclusive numeric bounds for `integer` and `number` options.
+    Bounds must be decimal numbers without exponent notation, and the
+    minimum must not exceed the maximum.
+
+- `min_length`, `max_length`
+
+    Inclusive length bounds for `string` options, measured using Perl's
+    `length`. Bounds must be nonnegative integers, and the minimum must
+    not exceed the maximum.
+
+- `enum`
+
+    A nonempty array reference of defined scalar values. The option must
+    match one of these values using string equality. This constraint can
+    be combined with any supported type.
+
+- `slurp`
+
+    `0` or `1`. When enabled, reads the contents of a scalar `file`
+    option after validation. See ["Reading File Options"](#reading-file-options).
+
+- `finalize`
+
+    A code reference that transforms the validated value. See
+    ["Finalization"](#finalization).
+
+Unknown attributes and invalid constraint declarations cause an
+exception during normalization. `spec`, `inferred_type`, and
+`collection` are normalization metadata, not application attributes.
 
 ## Validation
 
-Supported constraints include `required`, `min`, `max`,
-`min_length`, `max_length`, and `enum`.
+Validation occurs after command-line options, option providers, and
+defaults have been resolved, and before finalization and `init()`.
+All resolved values are subject to the same constraints regardless of
+their source. An option is optional by default; an undefined optional
+value is neither validated nor finalized. Defined scalar options may
+not contain references before finalization.
 
-Numeric constraints apply to numeric values, while length constraints
-apply to strings. Collection specifications validate their elements
-or values.
+## Collection Options
 
-`file` and `directory` types validate filesystem paths.
+Specifications ending in `=s@`, `=i@`, or `=f@` (or their optional
+argument counterparts using `:`) declare array-reference values.
+The corresponding `%` suffix declares hash-reference values.
 
-See [CLI::Simple::Options](https://metacpan.org/pod/CLI%3A%3ASimple%3A%3AOptions) for the complete validation contract.
+    options => {
+      'ports=i@' => {
+        min => 1,
+        max => 65535,
+      },
+      'directories=s@' => {
+        type => 'directory',
+      },
+      'settings=s%' => {
+        max_length => 256,
+      },
+    },
+
+The type describes each array element or hash value, not the
+collection itself. Every element or value must be a defined scalar
+satisfying the declared constraints. Hash keys are not validated.
+Providers and defaults must supply the corresponding reference type.
+A required collection must be defined but may be empty. Length bounds
+apply to individual strings, not the number of collection entries.
+
+A finalizer receives the entire collection once, not each element
+individually. `slurp` cannot be enabled for collections.
 
 ## Finalization
 
@@ -1683,7 +1859,10 @@ after successful validation.
 
 The callback receives the application instance and validated value.
 Its return value replaces the option accessor's value without
-additional validation.
+additional validation. The callback may return a reference or `undef`.
+All options are validated before finalization begins. Finalizers are
+invoked in sorted canonical option-name order, and a callback
+exception is reported with the option name.
 
 Finalization is optional and does not require explicit validation
 constraints.
@@ -2231,9 +2410,10 @@ example, certain commands might perform complex actions that benefit
 from detailed logs, while others are designed solely to produce clean,
 structured output.
 
-To assign a custom log level to a command, use an array reference as
-the value for that command in the commands hash passed to the
-constructor.
+To assign a custom log level to a command, use the `log_level`
+attribute of an extended command declaration (see
+["Command Attributes"](#command-attributes)), or use an array reference as the value for
+that command in the commands hash passed to the constructor.
 
 The first two elements of the array reference are:
 

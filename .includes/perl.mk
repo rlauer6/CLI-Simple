@@ -9,6 +9,7 @@ lint_off  := $(filter off,$(call lc,$(LINT)))
 syntax_on := $(filter-out off,$(call lc,$(SYNTAX_CHECKING)))
 tidy_on   := $(if $(lint_off),,$(PERLTIDY))
 critic_on := $(if $(lint_off),,$(PERLCRITIC))
+scan_on   = $(filter on,$(shell echo $(SCAN) | tr '[:upper:]' '[:lower:]'))
 
 PERLWC_SKIP ?=
 

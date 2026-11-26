@@ -442,6 +442,58 @@ sub use_log4perl {
 }
 
 ########################################################################
+sub normalize_commands {
+########################################################################
+  my ( $class, $declarations ) = @_;
+
+  croak 'Command declarations must be a hash reference'
+    if !ref $declarations || reftype($declarations) ne 'HASH';
+
+  my %commands;
+  my %metadata;
+
+  foreach my $name ( keys %{$declarations} ) {
+    my $declaration = $declarations->{$name};
+
+    if ( ref $declaration && reftype($declaration) eq 'HASH' ) {
+      foreach my $key ( keys %{$declaration} ) {
+        croak sprintf q{Unknown attribute '%s' for command '%s'}, $key, $name
+          if !any { $key eq $_ } qw(command description log_level);
+      }
+
+      croak sprintf q{Missing command handler for '%s'}, $name
+        if !exists $declaration->{command};
+
+      my $handler = $declaration->{command};
+      croak sprintf q{Invalid command handler for '%s'}, $name
+        if !ref $handler || reftype($handler) ne 'CODE';
+
+      if ( exists $declaration->{description} ) {
+        croak sprintf q{Description for command '%s' must be a scalar}, $name
+          if ref $declaration->{description};
+      }
+
+      if ( exists $declaration->{log_level} ) {
+        croak sprintf q{Log level for command '%s' must be a scalar}, $name
+          if ref $declaration->{log_level};
+        $commands{$name} = [ $handler, $declaration->{log_level} ];
+      }
+      else {
+        $commands{$name} = $handler;
+      }
+
+      $metadata{$name} = { description => $declaration->{description} }
+        if exists $declaration->{description};
+    }
+    else {
+      $commands{$name} = $declaration;
+    }
+  }
+
+  return ( \%commands, \%metadata );
+}
+
+########################################################################
 sub new {
 ########################################################################
   my ( $class, @params ) = @_;
@@ -506,6 +558,9 @@ sub new {
 
   croak sprintf "ERROR: 'commands' is required\nusage: %s->new( option_specs => specs, commands => commands);\n", __PACKAGE__
     if !$option_specs || !$commands;
+
+  my $command_metadata;
+  ( $commands, $command_metadata ) = $class->normalize_commands($commands);
 
   my %command_target = map { $_ => $_ } keys %{$commands};
 
@@ -637,7 +692,8 @@ sub new {
   }
 
   my $self = $class->SUPER::new( \%cli_options );
-  $self->{_cli_simple_option_metadata} = $option_metadata;
+  $self->{_cli_simple_option_metadata}  = $option_metadata;
+  $self->{_cli_simple_command_metadata} = $command_metadata;
   $self->set__options($options);
 
   if ( !$self->can('get_help_sections') ) {
@@ -2663,20 +2719,9 @@ default: false
 
 =item * commands (required)
 
-A hash mapping command names to either a subroutine reference or an
-array reference.
-
-If an array reference is used, the first element must be a subroutine
-reference and the second should be a valid log level. (See
-L</Per Command Log Levels>.)
-
-Example:
-
-  {
-    send          => \&send_message,
-    receive       => \&receive_message,
-    list_messages => [ \&list_messages, 'error' ],
-  }
+A hash reference mapping command names to code references, array
+references, extended hash-reference declarations, or command aliases.
+See L</COMMAND DECLARATIONS> for the supported forms and attributes.
 
 If your script does not use command names, you may set a C<default> key
 to the subroutine or method to run:
@@ -2807,7 +2852,7 @@ To replace the argument list, pass an array reference or a list.
  commands
  commands(command, handler)
 
-Returns the command dispatch hash supplied to the constructor.
+Returns the normalized command dispatch hash.
 When called with a command name and handler, adds the command
 to the dispatch hash. C<handler> must be a code reference.
 
@@ -2949,6 +2994,69 @@ C<$EXTRA_OPTIONS>, C<$OPTION_SPECS>, and C<$COMMANDS>.
    bar => \&bar,
  };
 
+=head1 COMMAND DECLARATIONS
+
+=head2 Traditional Declarations
+
+The C<commands> constructor argument maps command names to handlers.
+A handler may be a code reference or an array reference containing a
+code reference followed by a log level. A string names another command
+and serves as an alias.
+
+  commands => {
+    start  => \&cmd_start,
+    stop   => [ \&cmd_stop, 'debug' ],
+    status => \&cmd_status,
+    s      => 'status',
+  },
+
+See L</ALIASING OPTIONS AND COMMANDS> for alias resolution.
+
+=head2 Extended Declarations
+
+As of version 2.7.0, a command can also be declared using a hash
+reference containing its handler and optional metadata. Traditional
+and extended declarations can coexist in the same commands hash.
+
+  commands => {
+    start => {
+      command     => \&cmd_start,
+      description => 'Start the application',
+      log_level   => 'info',
+    },
+    stop => \&cmd_stop,
+    s    => 'start',
+  },
+
+=head2 Command Attributes
+
+=over 4
+
+=item C<command>
+
+Required. A code reference implementing the command.
+
+=item C<description>
+
+Optional scalar description of the command. Descriptions are retained
+as metadata for future help generation. They do not automatically
+appear in help output.
+
+=item C<log_level>
+
+Optional scalar log level for the command. See
+L</Per Command Log Levels> for supported levels and precedence.
+
+=back
+
+Unknown attributes, missing or invalid handlers, and reference values
+for C<description> or C<log_level> cause an exception during
+normalization. Extended declarations are normalized to the traditional
+dispatch forms; the supplied declarations are not modified.
+
+These declarations apply to the programmatic constructor argument, not
+to command entries in a YAML manifest.
+
 =head1 COMMAND LINE OPTIONS
 
 Command-line options are defined using L<Getopt::Long>-style
@@ -3032,30 +3140,158 @@ keys are option specifications and whose values describe the options:
     },
   },
 
-Option types are inferred from the L<Getopt::Long> specification.
-The C<type> attribute can specify additional semantics, such as
-C<file> or C<directory>.
+Traditional array-reference declarations remain supported. Types are
+inferred and validated for both forms. In an extended declaration, an
+empty hash reference is sufficient when no additional attributes are
+needed.
 
-Validation occurs after command-line options, option providers,
-and defaults have been resolved. Consequently, all option values
-are subject to the same constraints regardless of their source.
+=head2 Option Types
 
-An option is optional by default. Setting C<required =E<gt> 1>
-requires a defined value after resolution. An undefined optional
-value is not validated or finalized.
+The following validation types are supported:
+
+=over 4
+
+=item C<string>
+
+A scalar string. Inferred from C<=s> or C<:s>.
+
+=item C<integer>
+
+A signed or unsigned integer. Inferred from C<=i>, C<:i>, or the
+incremental counter suffix C<+>.
+
+=item C<number>
+
+A signed or unsigned decimal number, optionally with an exponent.
+Inferred from C<=f> or C<:f>.
+
+=item C<boolean>
+
+Inferred from a bare option name (with optional aliases) or the
+negatable option suffix C<!>. Validation accepts signed or unsigned
+integers, not just zero and one. This also applies to values supplied
+by providers or defaults.
+
+=item C<file>
+
+A pathname identifying an existing regular file (Perl's C<-f> test).
+Declare this type explicitly, normally with a string specification.
+Use C<string> instead for an output pathname that need not yet exist.
+
+=item C<directory>
+
+A pathname identifying an existing directory (Perl's C<-d> test).
+Declare this type explicitly, normally with a string specification.
+
+=back
+
+=head2 Type Inference
+
+L<Getopt::Long> determines how command-line values are parsed. The
+C<type> attribute determines how resolved values are validated; it does
+not change the parsing specification.
+
+An explicit type may match the inferred type or refine C<string> to
+C<file> or C<directory>, or C<integer> to C<number>. Other combinations
+cause an exception. For example:
+
+  'config|c=s' => { type => 'file' },
+  'count=i'    => { type => 'number' },
+
+The latter declaration still parses command-line values as integers.
+If a specification has no recognized suffix or bare-option form, no
+type is inferred. An explicit supported type may still be supplied.
+Without a type, scalar values are still checked for definedness and
+references, and any applicable declared constraints are enforced.
+
+=head2 Option Attributes
+
+=over 4
+
+=item C<description>
+
+Human-readable option metadata reserved for future help generation.
+
+=item C<type>
+
+Explicit validation type, as described above.
+
+=item C<required>
+
+C<0> or C<1>. If enabled, the resolved option must be defined. Zero
+and the empty string satisfy this constraint, subject to other rules.
+
+=item C<min>, C<max>
+
+Inclusive numeric bounds for C<integer> and C<number> options.
+Bounds must be decimal numbers without exponent notation, and the
+minimum must not exceed the maximum.
+
+=item C<min_length>, C<max_length>
+
+Inclusive length bounds for C<string> options, measured using Perl's
+C<length>. Bounds must be nonnegative integers, and the minimum must
+not exceed the maximum.
+
+=item C<enum>
+
+A nonempty array reference of defined scalar values. The option must
+match one of these values using string equality. This constraint can
+be combined with any supported type.
+
+=item C<slurp>
+
+C<0> or C<1>. When enabled, reads the contents of a scalar C<file>
+option after validation. See L</Reading File Options>.
+
+=item C<finalize>
+
+A code reference that transforms the validated value. See
+L</Finalization>.
+
+=back
+
+Unknown attributes and invalid constraint declarations cause an
+exception during normalization. C<spec>, C<inferred_type>, and
+C<collection> are normalization metadata, not application attributes.
 
 =head2 Validation
 
-Supported constraints include C<required>, C<min>, C<max>,
-C<min_length>, C<max_length>, and C<enum>.
+Validation occurs after command-line options, option providers, and
+defaults have been resolved, and before finalization and C<init()>.
+All resolved values are subject to the same constraints regardless of
+their source. An option is optional by default; an undefined optional
+value is neither validated nor finalized. Defined scalar options may
+not contain references before finalization.
 
-Numeric constraints apply to numeric values, while length constraints
-apply to strings. Collection specifications validate their elements
-or values.
+=head2 Collection Options
 
-C<file> and C<directory> types validate filesystem paths.
+Specifications ending in C<=s@>, C<=i@>, or C<=f@> (or their optional
+argument counterparts using C<:>) declare array-reference values.
+The corresponding C<%> suffix declares hash-reference values.
 
-See L<CLI::Simple::Options> for the complete validation contract.
+  options => {
+    'ports=i@' => {
+      min => 1,
+      max => 65535,
+    },
+    'directories=s@' => {
+      type => 'directory',
+    },
+    'settings=s%' => {
+      max_length => 256,
+    },
+  },
+
+The type describes each array element or hash value, not the
+collection itself. Every element or value must be a defined scalar
+satisfying the declared constraints. Hash keys are not validated.
+Providers and defaults must supply the corresponding reference type.
+A required collection must be defined but may be empty. Length bounds
+apply to individual strings, not the number of collection entries.
+
+A finalizer receives the entire collection once, not each element
+individually. C<slurp> cannot be enabled for collections.
 
 =head2 Finalization
 
@@ -3070,7 +3306,10 @@ after successful validation.
 
 The callback receives the application instance and validated value.
 Its return value replaces the option accessor's value without
-additional validation.
+additional validation. The callback may return a reference or C<undef>.
+All options are validated before finalization begins. Finalizers are
+invoked in sorted canonical option-name order, and a callback
+exception is reported with the option name.
 
 Finalization is optional and does not require explicit validation
 constraints.
@@ -3630,9 +3869,10 @@ example, certain commands might perform complex actions that benefit
 from detailed logs, while others are designed solely to produce clean,
 structured output.
 
-To assign a custom log level to a command, use an array reference as
-the value for that command in the commands hash passed to the
-constructor.
+To assign a custom log level to a command, use the C<log_level>
+attribute of an extended command declaration (see
+L</Command Attributes>), or use an array reference as the value for
+that command in the commands hash passed to the constructor.
 
 The first two elements of the array reference are:
 

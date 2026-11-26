@@ -370,18 +370,10 @@ CLI::Simple::Options - option normalization, validation, and finalization
 
 =head1 DESCRIPTION
 
-This role normalizes traditional array-reference Getopt::Long option
-specifications or hash-reference declarations associating specifications
-with metadata. The returned specification list can be used with
-Getopt::Long. Metadata is retained by normalized canonical option name for both
-declaration forms. The type is inferred from common Getopt::Long suffixes
-(string, integer, number, and boolean; counters are integers). An explicit C<type>
-attribute is preserved, while C<inferred_type> records the parsing type.
-Unknown suffixes are not assigned a type. This role also validates resolved options after provider resolution and
-default application, without requiring values to originate on the command line.
-Help generation is not yet provided. Optional finalizers run after validation,
-for defined values, and their return values replace the accessor contents.
-A file option may specify C<slurp =E<gt> 1> to read the file before the callback.
+This role implements option normalization, validation, and finalization
+for L<CLI::Simple>. For application-facing declarations, supported types,
+constraints, and collection semantics, see
+L<CLI::Simple/OPTION DECLARATIONS AND VALIDATION>.
 
 =head1 METHODS AND SUBROUTINES
 
@@ -390,7 +382,18 @@ A file option may specify C<slurp =E<gt> 1> to read the file before the callback
   my ($specs, $metadata) = $self->normalize_option_specs($declarations);
 
 Returns an array reference of Getopt::Long specifications and a hash
-reference of associated option metadata. Neither input is modified.
+reference of associated option metadata. The supplied declarations are
+not modified.
+
+Metadata is keyed by the first name in the option specification, with
+hyphens converted to underscores. Duplicate canonical names cause an
+exception. Each entry includes C<spec>, the original specification,
+and the declared attributes. When a type can be inferred,
+C<inferred_type> records it and C<type> defaults to that value unless
+an explicit type was supplied. Recognized collection suffixes produce
+a C<collection> entry of C<array> or C<hash>. Unknown modifiers do not
+produce an inferred type. Declaration constraints are checked during
+normalization.
 
 =head2 validate_options
 
@@ -399,7 +402,9 @@ reference of associated option metadata. Neither input is modified.
 Validates all defined option values against their metadata. Required
 options must be defined after providers and defaults are applied. Optional
 undefined values are skipped. Collection specifications validate each
-array element or hash value. Fails with an exception on invalid values.
+array element or hash value. A defined collection must have the expected
+reference type; each element or value must be a defined scalar. Fails
+with an exception on invalid values. Returns the application instance.
 
 =head2 finalize_options
 
@@ -413,5 +418,7 @@ become the stored option value. C<slurp> is only supported for scalar file
 options. The result replaces the accessor contents without further validation.
 Optional undefined values are skipped. A callback exception is reported
 with the option name. Finalizers may return references or C<undef>.
+Options are processed in sorted canonical name order. Returns the
+application instance.
 
 =cut

@@ -5,7 +5,13 @@ test-requires.raw: test-requires.scan
 test-requires.scan: $(TESTS)
 
 test-requires.cpanfile: test-requires
-	$(NO_ECHO)$(CPAN_MAKER) create-cpanfile --dependency-type requires $< -o $@
+	$(NO_ECHO)tmp="$$(mktemp)"; \
+	trap 'rm -f "$$tmp"' EXIT; \
+	$(CPAN_MAKER) create-cpanfile \
+	  --dependency-type requires $< -o "$$tmp"; \
+	if [[ ! -e "$@" ]] || ! cmp -s "$$tmp" "$@"; then \
+	  mv "$$tmp" "$@"; \
+	fi
 
 .PHONY: test-local
 test-local::

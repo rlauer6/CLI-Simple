@@ -1,3 +1,22 @@
+Thu Nov 26 14:30:21 2026  Rob Lauer  <rclauer@gmail.com>
+
+	[2.7.0]:
+	* README.md: generated
+	* VERSION: bump
+	* Makefile: updated by CPAN-Maker-Bootstrapper
+	* .includes/bash-completion.mk: likewise
+	* .includes/git.mk: likewise
+	* .includes/local.mk: likewise
+	* .includes/perl.mk: likewise
+	* .includes/test.mk: likewise
+	* .includes/update.mk: likewise
+	* .includes/version.mk: likewise
+	* lib/CLI/Simple.pm.in
+	(normalize_commands): new
+	(new)
+	- interpret and normalize commands
+	* t/21-command-normalization.t: new
+
 Thu Oct 29 16:27:47 2026  Rob Lauer  <rclauer@gmail.com>
 
 	[2.6.0]:

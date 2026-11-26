@@ -4,22 +4,30 @@ PERL_MODULES_IN = $(PERL_MODULES:.pm=.pm.in)
 BIN_FILES_IN = $(BIN_FILES:=.in)
 
 RECOMMENDED_ARTIFACTS = \
-     Makefile \
-     $(PERL_MODULES_IN) \
-     $(BIN_FILES_IN) \
-     $(TESTS) \
-     ChangeLog \
-     buildspec.yml \
-     VERSION \
-     README.md \
-     requires \
-     test-requires \
-     suggests \
-     recommends \
-     test-requires \
-     .gitignore \
-     .includes/ \
-     .prompts/
+    Makefile \
+    $(PERL_MODULES_IN) \
+    $(BIN_FILES_IN) \
+    $(TESTS) \
+    ChangeLog \
+    buildspec.yml \
+    build-mirrors \
+    VERSION \
+    README.md \
+    requires \
+    test-requires \
+    suggests \
+    recommends \
+    test-requires \
+    .gitignore \
+    .includes/ \
+    .prompts/ \
+    builder \
+    cpanfile \
+    builder.env \
+    config.mk \
+    project.mk \
+    share/ \
+    t/
 
 .PHONY: git
 git: ## initializes a git repository and commits artifacts (NO_COMMIT=1 to stop commit)
