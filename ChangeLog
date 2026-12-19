@@ -1,3 +1,16 @@
+Sat Dec 19 07:50:21 2026  Rob Lauer  <rclauer@gmail.com>
+
+	[2.8.0]:
+	* VERSION: bump
+	* README.md: generated
+	* release-notes.md: updated
+	* release-notes/release-notes-2.8.0.md: new
+
+	[build system]:
+	* .includes/bash-completion.mk: updated by CPAN::Maker::Bootstrapper
+	* .includes/test.mk: likewise
+	* Makefile: likewise
+
 Sat Dec 19 05:15:53 2026  Rob Lauer  <rclauer@gmail.com>
 
 	[2.7.2-3]:

@@ -254,7 +254,7 @@ with application-ready values.
 
 # VERSION
 
-This documentation refers to version 2.7.2.
+This documentation refers to version 2.8.0.
 
 # FEATURES
 
@@ -1152,6 +1152,11 @@ To use them in your script:
 
 # ADDING USAGE TO YOUR SCRIPTS
 
+Manifest-driven applications generate contextual help from their
+declared commands, descriptions and options by default. Set
+`help: pod` in the primary manifest to use the POD-based help
+described in this section.
+
 To provide built-in usage/help output, include a `=head1 SYNOPSIS`
 or `=head1 USAGE` section in your script's POD:
 
@@ -1249,10 +1254,14 @@ execute immediately, bypassing the normal lifecycle entirely. See
 
 ## -generate-completion
 
-Generates a bash completion script for the script's commands and
-options, derived from the live object state. Bash completions are a
-feature that allows the shell to automatically finish commands, file
-paths, and options when you press the Tab key.
+Generates a Bash completion script for the application's commands
+and options. For manifests with hierarchical commands or scoped
+options, completion is generated from the normalized command tree
+and the options available at each command level. Other applications
+retain the existing object-based completion mechanism.
+
+The generated script is standalone and does not invoke Perl at
+completion time.
 
     my-script -generate-completion > \
       ~/.local/share/bash-completion/completions/my-script

@@ -5,7 +5,7 @@ ALIAS ?= $(shell echo $(MODULE_NAME) | sed -e 's/::/-/g' | tr [:upper:] [:lower:
 ifeq ($(MODULINO_ENABLED),1)
 MODULINO = bin/$(ALIAS)
 
-$(MODULINO): $(MODULE_PATH)
+$(MODULINO): $(MODULE_PATH) $(wildcard $(MODULINO).in)
 	$(NO_ECHO)if ! [[ -f $(MODULINO).in ]]; then \
 	  $(MAKE) modulino ALIAS=$(ALIAS); \
 	fi

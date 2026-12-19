@@ -84,15 +84,15 @@ endef
 
 $(eval $(call find-files,PERL_MODULES,lib,*.pm.in))
 
-ifeq ($(strip $(PERL_MODULES)),)
-ifneq ($(strip $(MODULE_PATH)),)
-PERL_MODULES := $(MODULE_PATH)
-endif
-endif
+# The primary module and unit test may not exist on the first build.
+PERL_MODULES := $(sort $(PERL_MODULES) $(MODULE_PATH))
 
 $(eval $(call find-files,BIN_FILES,bin,*.in))
 $(eval $(call find-files,TESTS,t,*.t,*.p[ml]))
 $(eval $(call find-files,SOURCE_FILES,lib bin,*.p[ml].in))
+
+SOURCE_FILES := $(sort $(SOURCE_FILES) $(PERL_MODULES))
+TESTS := $(sort $(TESTS) $(UNIT_TEST_NAME))
 
 SOURCE_FILES_IN := $(addsuffix .in,$(SOURCE_FILES))
 
