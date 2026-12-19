@@ -12,9 +12,10 @@
   * [Why Modulinos?](#why-modulinos)
   * [The Bash Wrapper](#the-bash-wrapper)
   * [create-modulino](#create-modulino)
-  * [MODULINO\_WRAPPER](#modulino\wrapper)
+  * [MODULINO\_WRAPPER](#modulino_wrapper)
 * [ROLE-BASED ARCHITECTURE](#role-based-architecture)
   * [The YAML Manifest](#the-yaml-manifest)
+    * [Generated Manifest Help](#generated-manifest-help)
   * [Loading Multiple Manifests](#loading-multiple-manifests)
   * [Option Initialization](#option-initialization)
   * [Command Values](#command-values)
@@ -30,29 +31,29 @@
   * [When to Use](#when-to-use)
   * [The init-run Lifecycle](#the-init-run-lifecycle)
   * [Opt-in Default Command](#opt-in-default-command)
-  * [`$AUTO_HELP` and `$AUTO_DEFAULT`](#$autohelp-and-$autodefault)
+  * [`$AUTO_HELP` and `$AUTO_DEFAULT`](#auto_help-and-auto_default)
 * [CONSTANTS](#constants)
 * [ADDING USAGE TO YOUR SCRIPTS](#adding-usage-to-your-scripts)
   * [Customizing Help Output](#customizing-help-output)
     * [Custom help() Method](#custom-help-method)
-    * [`usage_input`](#usageinput)
-    * [`help_sections`](#helpsections)
+    * [`usage_input`](#usage_input)
+    * [`help_sections`](#help_sections)
 * [INTERNAL COMMANDS](#internal-commands)
   * [-generate-completion](#-generate-completion)
   * [-dump-spec](#-dump-spec)
   * [-scaffold](#-scaffold)
   * [-migrate](#-migrate)
 * [METHODS AND SUBROUTINES](#methods-and-subroutines)
-  * [use\_log4perl](#use\log4perl)
-  * [use\_options](#use\options)
+  * [use\_log4perl](#use_log4perl)
+  * [use\_options](#use_options)
   * [new](#new)
   * [command](#command)
-  * [command\_args](#command\args)
+  * [command\_args](#command_args)
   * [commands](#commands)
   * [main](#main)
   * [options](#options)
   * [run](#run)
-  * [get\_args](#get\args)
+  * [get\_args](#get_args)
     * [With names](#with-names)
     * [With no names](#with-no-names)
   * [init](#init)
@@ -72,7 +73,7 @@
   * [Finalization](#finalization)
   * [Reading File Options](#reading-file-options)
 * [COMMAND ARGUMENTS](#command-arguments)
-  * [set\_args](#set\args)
+  * [set\_args](#set_args)
 * [CUSTOM ERROR HANDLER](#custom-error-handler)
 * [SETTING DEFAULT VALUES FOR OPTIONS](#setting-default-values-for-options)
 * [OPTION PROVIDERS](#option-providers)
@@ -148,46 +149,46 @@ CLI::Simple - a lightweight, low-friction, extensible framework for command-line
 
     1;
 
-\# role-based CLI Application (2.0.0)
+    # role-based CLI Application (2.0.0)
 
-\# create a YAML manifest `my-script.yml` in your project root:
+    # create a YAML manifest C<my-script.yml> in your project root:
 
-    ---
-    roles:
-      frobnicate: My::Script::Role::Frobnicate
-      list:       My::Script::Role::List
-    options:
-      - help|h
-      - verbose|v
-      - output|o=s
+     ---
+     roles:
+       frobnicate: My::Script::Role::Frobnicate
+       list:       My::Script::Role::List
+     options:
+       - help|h
+       - verbose|v
+       - output|o=s
 
-\# create a main module
+    # create a main module
 
-    package My::Script;
+     package My::Script;
 
-    use CLI::Simple qw(:roles);
-    use parent qw(CLI::Simple);
+     use CLI::Simple qw(:roles);
+     use parent qw(CLI::Simple);
 
-    our $VERSION = '1.0.0';
+     our $VERSION = '1.0.0';
 
-    caller or exit __PACKAGE__->main;
+     caller or exit __PACKAGE__->main;
 
-    1;
+     1;
 
-\# create implementation roles
+    # create implementation roles
 
-    package My::Script::Role::Frobnicate;
+     package My::Script::Role::Frobnicate;
 
-    use Role::Tiny;
-    use CLI::Simple::Constants qw(:booleans);
+     use Role::Tiny;
+     use CLI::Simple::Constants qw(:booleans);
 
-    sub cmd_frobnicate {
-      my ($self) = @_;
-      ...
-      return $SUCCESS;
-    }
+     sub cmd_frobnicate {
+       my ($self) = @_;
+       ...
+       return $SUCCESS;
+     }
 
-    1;
+     1;
 
 # DESCRIPTION
 
@@ -252,7 +253,7 @@ with application-ready values.
 
 # VERSION
 
-This documentation refers to version 2.7.1.
+This documentation refers to version 2.7.2.
 
 # FEATURES
 
@@ -361,7 +362,7 @@ To easily generate the directory structure, role stubs, and build
 files for this architecture, `CLI::Simple` provides a built-in
 `-scaffold` tool.
 
-See ["-scaffold"](#scaffold) for detailed instructions on generating a role-based
+See ["-scaffold"](#-scaffold) for detailed instructions on generating a role-based
 project tarball from a monolithic script or a YAML manifest. For a
 comprehensive guide on transitioning your application, see
 ["ROLE-BASED ARCHITECTURE"](#role-based-architecture).
@@ -522,6 +523,46 @@ Manifest section names use underscores, not hyphens. For example,
 
 Unknown manifest keys and values that do not match the expected
 section types cause an error when the manifest is loaded.
+
+### Generated Manifest Help
+
+Manifest applications generate help from declared commands and options.
+Existing scalar role and option declarations remain valid; descriptions
+are optional. Set `help: pod` in the primary manifest to retain the
+POD-based help path. Programmatic applications retain their existing help
+behavior.
+
+For descriptive, command-specific options, declare each option once:
+
+    options:
+      - help|h
+      - profile=s
+      - spec: name=s
+        description: Resource name
+    roles:
+      list:
+        role: MyApp::Role::List
+        description: List resources
+      create:
+        role: MyApp::Role::Create
+        description: Create a resource
+        options:
+          - name
+        required:
+          - name
+
+Options not referenced by any command's `options` list are global.
+A command's `options` list references canonical option names (hyphenated
+or underscored), not additional Getopt specifications. `required` may
+reference any option available to that command. Existing option type and
+validation metadata is also supported in the option mappings.
+
+`myapp -h` lists commands and global options; `myapp create -h` displays
+the options for that command. Help does not compose roles or invoke
+application initialization. Options belonging exclusively to another
+command are rejected by Getopt::Long. A preliminary parse of a copy of
+the arguments identifies the command when scoped options are present;
+the actual parse applies only the selected options.
 
 ## Loading Multiple Manifests
 

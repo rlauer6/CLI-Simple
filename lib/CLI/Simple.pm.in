@@ -19,7 +19,7 @@ use English qw(-no_match_vars);
 use FindBin qw($RealBin $RealScript);
 use File::Basename qw(basename);
 use File::Which qw(which);
-use Getopt::Long qw(:config no_ignore_case);
+use Getopt::Long qw(GetOptionsFromArray :config no_ignore_case);
 use IO::Interactive;
 use List::Util qw(none pairs any);
 use Scalar::Util qw(reftype);
@@ -123,6 +123,7 @@ sub _validate_manifest {
     abbreviations   => 'SCALAR',
     version         => 'SCALAR',
     distribution    => 'SCALAR',
+    help            => 'SCALAR',
   );
 
   die sprintf "ERROR: manifest %s must contain a YAML mapping\n", $filename
@@ -146,12 +147,15 @@ sub _validate_manifest {
       if !ref $value || reftype($value) ne $expected;
   }
 
-  foreach my $section (qw(options extra_options)) {
-    foreach my $value ( @{ $manifest->{$section} // [] } ) {
-      die sprintf "ERROR: manifest key '%s' in %s must contain scalar values\n", $section, $filename
-        if ref $value;
-    }
+  $class->normalize_option_specs( $manifest->{options} // [] );
+
+  foreach my $value ( @{ $manifest->{extra_options} // [] } ) {
+    die sprintf "ERROR: manifest key 'extra_options' in %s must contain scalar values\n", $filename
+      if ref $value;
   }
+
+  die "ERROR: manifest help must be auto or pod\n"
+    if exists $manifest->{help} && !any { $manifest->{help} eq $_ } qw(auto pod);
 
   return;
 }
@@ -187,7 +191,8 @@ sub _load_manifest {
     }
 
     # Options belong to a single global namespace, including aliases.
-    foreach my $spec ( @{ $additional->{options} // [] } ) {
+    foreach my $declaration ( @{ $additional->{options} // [] } ) {
+      my $spec = ref $declaration ? $declaration->{spec} : $declaration;
       my ($names) = $spec =~ /\A([\w|-]+)/xsm;
       die sprintf "ERROR: invalid option specification '%s' in %s\n", $spec, $yaml_file
         if !$names;
@@ -200,7 +205,7 @@ sub _load_manifest {
         $option_owner{$accessor} = $yaml_file;
       }
 
-      push @{ $manifest->{options} }, $spec;
+      push @{ $manifest->{options} }, $declaration;
     }
 
     foreach my $name ( keys %{ $additional->{default_options} // {} } ) {
@@ -258,9 +263,49 @@ sub _normalize_manifest {
   }
 
   my %selective_roles;
+  my %metadata;
+  my ( undef, $options ) = $class->normalize_option_specs( $manifest->{options} // [] );
+  my %scoped;
 
   foreach my $cmd ( keys %{$roles} ) {
     my $value = $roles->{$cmd};
+
+    if ( ref $value && reftype($value) eq 'HASH' ) {
+      my %entry = %{$value};
+      foreach my $key ( keys %entry ) {
+        die sprintf "ERROR: unknown role attribute '%s' for '%s'\n", $key, $cmd
+          if !any { $key eq $_ } qw(role description options required);
+      }
+
+      $value = delete $entry{role};
+      die sprintf "ERROR: missing role for '%s'\n", $cmd
+        if !defined $value;
+
+      die sprintf "ERROR: invalid description for '%s'\n", $cmd
+        if ref $entry{description};
+
+      foreach my $key (qw(options required)) {
+        my $names = $entry{$key} // [];
+        die sprintf "ERROR: %s for '%s' must be an array\n", $key, $cmd
+          if !ref $names || reftype($names) ne 'ARRAY';
+
+        my @names;
+        foreach my $name ( @{$names} ) {
+          die sprintf "ERROR: invalid option reference for '%s'\n", $cmd
+            if !defined $name || ref $name;
+          ( my $canonical = $name ) =~ s/-/_/gxsm;
+          die sprintf "ERROR: unknown option '%s' for '%s'\n", $name, $cmd
+            if !exists $options->{$canonical};
+          push @names, $canonical;
+        }
+        $entry{$key} = \@names;
+      }
+
+      foreach my $name ( @{ $entry{options} } ) {
+        $scoped{$name} = 1;
+      }
+      $metadata{$cmd} = \%entry;
+    }
 
     my @roles = choose {
       return @{$value}
@@ -280,8 +325,18 @@ sub _normalize_manifest {
     $selective_roles{$cmd} = \@roles;
   }
 
+  foreach my $cmd ( keys %metadata ) {
+    my %available = map { $_ => 1 } @{ $metadata{$cmd}{options} };
+    foreach my $name ( @{ $metadata{$cmd}{required} } ) {
+      die sprintf "ERROR: required option '%s' is not available for '%s'\n", $name, $cmd
+        if $scoped{$name} && !$available{$name};
+    }
+  }
+
   $manifest->{_commands} = $commands;
   $manifest->{_roles}    = \%selective_roles;
+  $manifest->{_metadata} = \%metadata;
+  $manifest->{_scoped}   = \%scoped;
 
   return;
 }
@@ -296,21 +351,128 @@ sub _manifest {
 }
 
 ########################################################################
+sub _manifest_options {
+########################################################################
+  my ( $class, $manifest ) = @_;
+
+  my $declarations = $manifest->{options}         // [];
+  my $alias        = $manifest->{alias}           // {};
+  my $defaults     = $manifest->{default_options} // {};
+
+  # Preserve the single parse for unscoped legacy manifests and internal
+  # commands, which inspect the entire manifest.
+  return ( $declarations, $alias, $defaults )
+    if ( !keys %{ $manifest->{_scoped} }
+    && !any { @{ $_->{required} // [] } } values %{ $manifest->{_metadata} } )
+    || ( @ARGV && exists $INTERNAL_COMMANDS{ $ARGV[0] } );
+
+  my ( $specs, $metadata ) = $class->normalize_option_specs($declarations);
+  my %aliases = %{ $manifest->{alias}{options} // {} };
+  my %canonical;
+
+  foreach my $name ( keys %{$metadata} ) {
+    my ($names) = $metadata->{$name}{spec} =~ /\A([\w|-]+)/xsm;
+    foreach my $alias ( split /[|]/xsm, $names ) {
+      $canonical{$alias} = $name;
+    }
+  }
+
+  my @discovery = @{$specs};
+  foreach my $alias ( keys %aliases ) {
+    my $name = $canonical{ $aliases{$alias} };
+    next if !defined $name || exists $canonical{$alias};
+    my ($suffix) = $metadata->{$name}{spec} =~ /\A[\w|-]+(.*)\z/xsm;
+    push @discovery, $alias . $suffix;
+  }
+
+  if ( $class->_use_logger && !exists $canonical{'log-level'} ) {
+    push @discovery, 'log-level=s';
+  }
+
+  my @args = @ARGV;
+  my %ignored;
+  {
+    local $SIG{__WARN__} = sub { return; };
+    GetOptionsFromArray( \@args, \%ignored, @discovery );
+  }
+
+  my $command = $args[0] // q{};
+  my $help    = $ignored{help} || $command eq 'help';
+  $command = $args[1] // q{} if $command eq 'help';
+  my %command_aliases = %{ $manifest->{alias}{commands} // {} };
+  $command = $command_aliases{$command} // $command;
+  my %commands = ( %{ $manifest->{_commands} }, %{ $manifest->{_roles} } );
+
+  if ( !exists $commands{$command} && ( !$help || $command ) ) {
+    if ( !$help && $AUTO_DEFAULT && keys %commands == 1 ) {
+      ($command) = keys %commands;
+    }
+    elsif ( !$command && exists $commands{default} ) {
+      $command = 'default';
+    }
+    elsif ( $command && $manifest->{abbreviations} ) {
+      my @matches = grep {/\A\Q$command\E/xsm} ( keys %commands, keys %command_aliases );
+      if ( @matches == 1 ) {
+        $command = $command_aliases{ $matches[0] } // $matches[0];
+      }
+    }
+  }
+
+  my $entry     = $manifest->{_metadata}{$command} // {};
+  my %available = map { $_ => 1 } @{ $entry->{options}  // [] };
+  my %required  = map { $_ => 1 } @{ $entry->{required} // [] };
+  my %active    = map { $_ => 1 }
+    grep { !$manifest->{_scoped}{$_} || $available{$_} } keys %{$metadata};
+
+  my @declarations;
+  foreach my $spec ( @{$specs} ) {
+    my ($name) = $spec =~ /\A([\w-]+)/xsm;
+    $name =~ s/-/_/gxsm;
+    next if !$active{$name};
+
+    my %attributes = %{ $metadata->{$name} };
+    delete @attributes{qw(inferred_type collection)};
+    $attributes{required} = 1 if $required{$name};
+    push @declarations, \%attributes;
+  }
+
+  my %alias = %{ $manifest->{alias} // {} };
+  $alias{options} = {
+    map  { $_ => $aliases{$_} }
+    grep { !exists $canonical{ $aliases{$_} } || $active{ $canonical{ $aliases{$_} } } } keys %aliases
+  };
+
+  my %defaults = %{ $manifest->{default_options} // {} };
+  foreach my $name ( keys %{$metadata} ) {
+    delete $defaults{$name} if !$active{$name};
+  }
+
+  return ( \@declarations, \%alias, \%defaults );
+}
+
+########################################################################
 sub main {
 ########################################################################
   my ($class) = @_;
 
   my $manifest = $class->_manifest;
+  my ( $options, $alias, $defaults )
+    = $manifest
+    ? $class->_manifest_options($manifest)
+    : ( [], {}, {} );
 
   my $cli = $class->new(
-    option_specs      => $manifest ? ( $manifest->{options} // [] )           : [],
-    alias             => $manifest ? ( $manifest->{alias} // {} )             : {},
-    default_options   => $manifest ? ( $manifest->{default_options} // {} )   : {},
+    options           => $options,
+    alias             => $alias,
+    default_options   => $defaults,
     extra_options     => $manifest ? ( $manifest->{extra_options} // [] )     : [],
     commands          => $manifest ? {}                                       : { default => \&usage },
     manifest_commands => $manifest ? ( $manifest->{_commands} // {} )         : {},
     command_roles     => $manifest ? ( $manifest->{_roles} // {} )            : {},
     abbreviations     => $manifest ? ( $manifest->{abbreviations} // $FALSE ) : $FALSE,
+    manifest_help     => $manifest
+      && ( $manifest->{help} // 'auto' ) eq 'auto'
+      && $class->can('usage') == __PACKAGE__->can('usage') ? $manifest->{_metadata} : undef,
   );
 
   return $cli->run;
@@ -570,8 +732,9 @@ sub new {
   # my $options = { %{$default_options} };
   my $options = {};
 
-  if ( $class->_use_logger && none { $_ eq 'log-level' } @{$option_specs} ) {
+  if ( $class->_use_logger && !exists $option_metadata->{log_level} ) {
     push @{$option_specs}, 'log-level=s';
+    $option_metadata->{log_level} = { spec => 'log-level=s', type => 'string' };
   }
 
   # if we have an option alias, make sure the option alias spec is set too
@@ -589,7 +752,7 @@ sub new {
         croak sprintf 'ERROR: no such option defined: %s', $name if !$spec;
 
         # Pull just the specifier part (e.g., '=s', ':i', '!', '+', etc.)
-        my ($spec_part) = $spec =~ /^\Q$name\E(?:[|].)?([^\w-].*)?$/xsm;
+        my ($spec_part) = $spec =~ /^\Q$name\E(?:[|][\w-]+)*([^\w-].*)?$/xsm;
 
         $spec_part ||= q{};
 
@@ -709,6 +872,23 @@ sub new {
 
   $self->set_help_sections($help_sections);
 
+  if ( defined $args{manifest_help}
+    && ( ( $self->can('get_help') && $self->get_help ) || ( $ARGV[0] // q{} ) eq 'help' )
+    && !exists $commands->{help} ) {
+    my $command = $ARGV[0] // q{};
+    $command = $ARGV[1]                  // q{} if $command eq 'help';
+    $command = $command_target{$command} // $command;
+    if ( $command && !exists $commands->{$command} && $abbreviations ) {
+      my @matches = grep {/\A\Q$command\E/xsm} keys %{$commands};
+      $command = $command_target{ $matches[0] } // $matches[0] if @matches == 1;
+    }
+    croak sprintf "Unknown command: %s\n", $command
+      if $command && !exists $commands->{$command};
+
+    $self->_manifest_usage( $command, $commands, $args{manifest_help}, $option_metadata, $alias );
+    return _leave($SUCCESS);
+  }
+
   # AUTO_DEFAULT uses the only command as the default
   if ( $AUTO_DEFAULT && scalar keys %{$commands} == 1 ) {
     my ($command) = keys %{$commands};
@@ -745,6 +925,11 @@ sub new {
   $self->set__usage_input($usage_input);
 
   if ( $command eq 'help' || ( $self->can('get_help') && $self->get_help ) ) {
+    if ( defined $args{manifest_help} && !exists $commands->{help} ) {
+      $self->_manifest_usage( q{}, $commands, $args{manifest_help}, $option_metadata, $alias );
+      return _leave($SUCCESS);
+    }
+
     # custom help function?
 
     my $help = $commands->{help};
@@ -1170,6 +1355,65 @@ sub default_command {
 }
 
 ########################################################################
+sub _manifest_usage {
+########################################################################
+  my ( $self, $command, $commands, $metadata, $options, $alias ) = @_;
+
+  my $program = $ENV{MODULINO_WRAPPER} // $RealScript;
+  printf "Usage: %s%s [options]%s\n", $program,
+    $command ? " $command"    : q{},
+    $command ? ' [arguments]' : ' <command> [arguments]';
+
+  if ($command) {
+    my $entry       = $metadata->{$command} // {};
+    my $description = $entry->{description};
+    if ( defined $description ) {
+      printf "\n%s\n", $description;
+    }
+  }
+  else {
+    print "\nCommands:\n";
+    foreach my $name ( sort keys %{$commands} ) {
+      next if $name eq 'default';
+      my $entry = $metadata->{$name} // {};
+      printf "  %-24s %s\n", $name, $entry->{description} // q{};
+    }
+  }
+
+  print "\nOptions:\n" if keys %{$options};
+  foreach my $name ( sort keys %{$options} ) {
+    my $entry = $options->{$name};
+    my ( $names, $suffix ) = $entry->{spec} =~ /\A([\w|-]+)(.*)\z/xsm;
+    my @names   = split /[|]/xsm, $names;
+    my %seen    = map { $_ => 1 } @names;
+    my $aliases = $alias->{options} // {};
+    foreach my $aka ( sort keys %{$aliases} ) {
+      if ( $seen{ $aliases->{$aka} } && !$seen{$aka} ) {
+        push @names, $aka;
+      }
+    }
+    my $label = join q{, }, map { ( length $_ == 1 ? '-' : '--' ) . $_ } @names;
+    my $type  = $entry->{type} // 'value';
+    if ( $suffix =~ /\A=/xsm ) {
+      $label .= sprintf ' <%s>', $type;
+    }
+    elsif ( $suffix =~ /\A:/xsm ) {
+      $label .= sprintf ' [%s]', $type;
+    }
+    elsif ( $suffix eq '!' ) {
+      $label .= sprintf ', --no-%s', ( split /[|]/xsm, $names )[0];
+    }
+    my $description = $entry->{description} // q{};
+    if ( $entry->{required} ) {
+      $description .= ' (required)';
+    }
+    printf "  %-24s %s\n", $label, $description;
+  }
+
+  return;
+}
+
+########################################################################
 sub usage {
 ########################################################################
   my ($self) = @_;
@@ -1477,9 +1721,9 @@ CLI::Simple - a lightweight, low-friction, extensible framework for command-line
 
  1;
 
-# role-based CLI Application (2.0.0)
+ # role-based CLI Application (2.0.0)
 
-# create a YAML manifest C<my-script.yml> in your project root:
+ # create a YAML manifest C<my-script.yml> in your project root:
 
   ---
   roles:
@@ -1490,7 +1734,7 @@ CLI::Simple - a lightweight, low-friction, extensible framework for command-line
     - verbose|v
     - output|o=s
 
-# create a main module
+ # create a main module
 
   package My::Script;
 
@@ -1503,7 +1747,7 @@ CLI::Simple - a lightweight, low-friction, extensible framework for command-line
 
   1;
 
-# create implementation roles
+ # create implementation roles
 
   package My::Script::Role::Frobnicate;
 
@@ -1885,6 +2129,47 @@ C<default-options> and C<extra-options> are not.
 
 Unknown manifest keys and values that do not match the expected
 section types cause an error when the manifest is loaded.
+
+=head3 Generated Manifest Help
+
+Manifest applications generate help from declared commands and options.
+Existing scalar role and option declarations remain valid; descriptions
+are optional. Set C<help: pod> in the primary manifest to retain the
+POD-based help path. Programmatic applications retain their existing help
+behavior.
+
+For descriptive, command-specific options, declare each option once:
+
+  options:
+    - help|h
+    - profile=s
+    - spec: name=s
+      description: Resource name
+  roles:
+    list:
+      role: MyApp::Role::List
+      description: List resources
+    create:
+      role: MyApp::Role::Create
+      description: Create a resource
+      options:
+        - name
+      required:
+        - name
+
+Options not referenced by any command's C<options> list are global.
+A command's C<options> list references canonical option names (hyphenated
+or underscored), not additional Getopt specifications. C<required> may
+reference any option available to that command. Existing option type and
+validation metadata is also supported in the option mappings.
+
+C<myapp -h> lists commands and global options; C<myapp create -h> displays
+the options for that command. Help does not compose roles or invoke
+application initialization. Options belonging exclusively to another
+command are rejected by Getopt::Long. A preliminary parse of a copy of
+the arguments identifies the command when scoped options are present;
+the actual parse applies only the selected options.
+
 
 =head2 Loading Multiple Manifests
 

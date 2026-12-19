@@ -1,7 +1,31 @@
-Mon Dec 14 05:03:47 2026  Rob Lauer  <rclauer@gmail.com>
+Sat Dec 19 05:15:53 2026  Rob Lauer  <rclauer@gmail.com>
+
+	[2.7.2-1]:
+	* README.md: generated
+
+	[build system]:
+	* .includes/builder.mk: modified
+	* .includes/git.mk: modified
+	* .includes/perl.mk: modified
+	* .includes/test.mk: modified
+	* Makefile: modified
+	* project.mk: modified
+
+	[code]:
+	* lib/CLI/Simple.pm.in
+	- generate contextual manifest help
+	- support command metadata and scoped options
+	* lib/CLI/Simple/Constants.pm.in: + manifest_help
+	* lib/CLI/Simple/Options.pm.in: support option mappings in arrays
+
+	[tests]:
+	* t/22-manifest-help.t: new
+	* t/cli-simple-manifest.t: update invalid role test
+	* t/cli-simple-selective-roles.t: likewise
+
+Mon Dec 14 05:03:47 2026  Rob Lauer  <rclauer@gmail.com> 
 
 	[2.7.2]:
-
 	* VERSION: bump
 
 Tue Dec  1 16:27:54 2026  Rob Lauer  <rclauer@gmail.com>

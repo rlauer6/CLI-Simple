@@ -97,7 +97,9 @@ $(eval $(call find-files,SOURCE_FILES,lib bin,*.p[ml].in))
 SOURCE_FILES_IN := $(addsuffix .in,$(SOURCE_FILES))
 
 RENDERED_SOURCE_FILES := $(addsuffix .rendered,$(PERL_MODULES))
-.SECONDARY: $(RENDERED_MODULES)
+ifneq ($(strip $(RENDERED_SOURCE_FILES)),)
+.SECONDARY: $(RENDERED_SOURCE_FILES)
+endif
 
 POD_MODULES = $(PERL_MODULES:.pm=.pod)
 
@@ -243,19 +245,17 @@ $(UNIT_TEST_NAME): | test.t.tmpl
 	$(BOOTSTRAPPER) resolve-vars test.t.tmpl $(TEMPLATE_VARS) > $@
 
 ifeq ($(wildcard README.md.in),)
-# If README.md.in does NOT exist, use POD2MARKDOWN on the module
+# Generate README.md from the primary module's POD
 README.md: $(MODULE_PATH)
-	$(NO_ECHO)if [[ -z "$(MD_UTILS)" ]] || [[ -z "$(POD2MARKDOWN)" ]]; then \
-	  echo "WARNING: install Markdown::Render and Pod::Markdown to generate .md files from pod"; \
-	else  \
-	  tmpfile=$$(mktemp); \
-	  trap 'rm -f $$tmpfile' EXIT; \
-	  echo "@TOC@" > $$tmpfile; \
-	  $(POD2MARKDOWN) $< >> $$tmpfile; \
-	  $(MD_UTILS) $$tmpfile > $@ || true; \
+	$(NO_ECHO)if [[ -z "$(MD_UTILS)" ]] || \
+	  ! $(PERL) -MMarkdown::Render=2.1.2 -MPod::Markdown -e 1 2>/dev/null; then \
+	  echo "WARNING: install Markdown::Render >= 2.1.2 and Pod::Markdown"; \
+	else \
+	  set -o pipefail; \
+	  { echo "@TOC@"; $(MD_UTILS) --pod $<; } | $(MD_UTILS) > $@; \
 	fi
 else
-# If README.md.in DOES exist, use MD_UTILS on the template
+# Generate README.md from a Markdown template
 README.md: README.md.in
 	$(NO_ECHO)if [[ -z "$(MD_UTILS)" ]]; then \
 	  echo "WARNING: install Markdown::Render to generate .md files"; \
@@ -264,7 +264,6 @@ README.md: README.md.in
 	  $(MD_UTILS) $< > $@; \
 	fi
 endif
-
 
 ifneq ($(scan_on),)
 requires.raw recommends.raw suggests.raw &: $(SOURCE_FILES_IN) ## single scan producing all three library dependency tiers
@@ -432,7 +431,9 @@ CLEANFILES += \
 clean-local::
 
 clean: clean-local ## removes temporary build artifacts
-	$(NO_ECHO)rm -f $(CLEANFILES)
+	$(NO_ECHO)rm -f $(CLEANFILES); \
+	find lib -name '*.pm' -delete
+
 
 .PHONY: basedir
 basedir:
@@ -479,4 +480,34 @@ extra-files.mk: extra-files
 ifeq ($(BOOTSTRAP_BUILD),)
 -include extra-files.mk
 endif
+
+########################################################################
+# make install
+########################################################################
+.PHONY: install
+install: $(TARBALL) ## install the tarball to your $(HOME)/lib/perl5 directory
+	$(NO_ECHO)if [[ -n "$(CPM)" ]]; then \
+	  $(CPM) install \
+	    -L $(HOME) \
+	    --resolver 02packages,https://cpan.openbedrock.net/orepan2 \
+	    --verbose \
+	    --show-build-log-on-failure $<; \
+	elif [[ -n "$(CARTON)" ]]; then \
+	  test -n "$(SKIP_TESTS)" && skip_tests='-n'; \
+	  PERL_CPANM_OPT='' cpanm $$skip_tests -v -l $(HOME) $<; \
+	fi
+
+########################################################################
+# make archive
+########################################################################
+.PHONY: archive $(PROJECT_NAME)-$(VERSION)-archive.tar.gz
+archive: $(PROJECT_NAME)-$(VERSION)-archive.tar.gz ## create a git archive of the currently stage and tracked files
+
+$(PROJECT_NAME)-$(VERSION)-archive.tar.gz:
+	$(NO_ECHO)git archive \
+	  --format=tar.gz \
+	  --prefix=$(PROJECT_NAME)/ \
+	  -o $@ $$(stash=$$(git stash create); \
+	echo $${stash:-HEAD}); \
+	ls -arlt $@
 
