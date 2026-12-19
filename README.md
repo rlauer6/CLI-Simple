@@ -16,6 +16,7 @@
 * [ROLE-BASED ARCHITECTURE](#role-based-architecture)
   * [The YAML Manifest](#the-yaml-manifest)
     * [Generated Manifest Help](#generated-manifest-help)
+    * [Hierarchical Commands](#hierarchical-commands)
   * [Loading Multiple Manifests](#loading-multiple-manifests)
   * [Option Initialization](#option-initialization)
   * [Command Values](#command-values)
@@ -563,6 +564,67 @@ application initialization. Options belonging exclusively to another
 command are rejected by Getopt::Long. A preliminary parse of a copy of
 the arguments identifies the command when scoped options are present;
 the actual parse applies only the selected options.
+
+### Hierarchical Commands
+
+A role declaration may have a `commands` mapping. A command containing
+children is a group; invoking it without a subcommand displays help for
+its immediate children without loading roles or validating required
+execution options.
+
+    options:
+      - help|h
+      - profile=s
+      - site-id=i
+      - commenter-id=i
+      - reason=s
+    roles:
+      commenter:
+        role: MyApp::Role::Commenter
+        description: Manage commenters
+        options:
+          - site-id
+        required:
+          - site-id
+        commands:
+          list:
+            description: List commenters
+          ban:
+            description: Ban a commenter
+            options:
+              - commenter-id
+              - reason
+            required:
+              - commenter-id
+
+`myapp commenter ban` dispatches to `cmd_commenter_ban`. Each command
+path segment is separated by an underscore in the Perl method name;
+hyphens in command names are normalized to underscores as usual. The
+command accessor returns the complete canonical path, e.g.
+`commenter ban`, and `get_args` returns only arguments following the
+leaf command.
+
+Global options, ancestor options and ancestor required options apply
+to descendants. A child can inherit the parent role by omitting
+`role`, or declare additional roles. Only roles along the selected
+path are composed. Groups may also omit their role if their leaves
+provide one. Leaf commands must have at least one effective role.
+
+Options may occur before, between, or after command path segments,
+subject to the normal Getopt::Long rules. For example:
+
+    myapp --profile sandbox commenter --site-id 7 ban --commenter-id 5
+
+`myapp -h` lists root commands; `myapp commenter -h` lists
+subcommands; `myapp commenter ban -h` lists applicable options.
+`help commenter ban` is equivalent to `commenter ban -h`.
+When enabled, command abbreviations are resolved independently
+at each level. Existing command aliases may target a group or a
+complete command path. The root name `help` is reserved for framework
+help in a hierarchical manifest.
+
+Flat role declarations and legacy commands continue to work.
+Hierarchical shell completion is not part of this implementation.
 
 ## Loading Multiple Manifests
 

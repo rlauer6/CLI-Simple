@@ -135,6 +135,8 @@ Readonly::Array our @VALID_OPTIONS => qw(
   help_sections
   manifest_commands
   manifest_help
+  manifest_tree
+  manifest_selection
   option_specs
   options
   temp_dir

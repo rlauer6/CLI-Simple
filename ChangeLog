@@ -1,5 +1,24 @@
 Sat Dec 19 05:15:53 2026  Rob Lauer  <rclauer@gmail.com>
 
+	[2.7.2-2]:
+
+	* lib/CLI/Simple.pm.in
+	(_normalize_manifest)
+	- normalize hierarchical role declarations
+	(_normalize_role_commands): new
+	(_resolve_command_paths): new
+	- resolve command paths and inherit options
+	(main)
+	- pass manifest_tree, $manifest to constructor
+	(new)
+	- display contextual group and leaf help
+	(_manifest_usage)???
+	- accept $tree paraemter
+	- print sub commands
+	* lib/CLI/Simple/Constants.pm.in
+	(@VALID_OPTIONS): +manifest_tree, manifest_selection
+	* t/23-hierarchical-commands.t: new
+
 	[2.7.2-1]:
 	* README.md: generated
 
