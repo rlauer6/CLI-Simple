@@ -624,7 +624,10 @@ complete command path. The root name `help` is reserved for framework
 help in a hierarchical manifest.
 
 Flat role declarations and legacy commands continue to work.
-Hierarchical shell completion is not part of this implementation.
+For manifest-driven completion, `-generate-completion` emits a
+standalone Bash completion function using the normalized command tree
+and applicable options. The generated script does not invoke Perl or
+compose roles at completion time.
 
 ## Loading Multiple Manifests
 

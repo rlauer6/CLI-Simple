@@ -573,11 +573,9 @@ sub _manifest_options {
     }
   }
 
-  my $entry     = $manifest->{_metadata}{$command} // {};
-  my %available = map { $_ => 1 } @{ $entry->{options}  // [] };
-  my %required  = map { $_ => 1 } @{ $entry->{required} // [] };
-  my %active    = map { $_ => 1 }
-    grep { !$manifest->{_scoped}{$_} || $available{$_} } keys %{$metadata};
+  my $entry    = $manifest->{_metadata}{$command} // {};
+  my %required = map { $_ => 1 } @{ $entry->{required} // [] };
+  my %active   = map { $_ => 1 } $class->_manifest_option_names( $manifest, $command, $metadata );
 
   my @declarations;
   foreach my $spec ( @{$specs} ) {
@@ -603,6 +601,17 @@ sub _manifest_options {
   }
 
   return ( \@declarations, \%alias, \%defaults, keys %{ $manifest->{_children} } > 1 ? $command : undef );
+}
+
+########################################################################
+sub _manifest_option_names {
+########################################################################
+  my ( $class, $manifest, $command, $metadata ) = @_;
+
+  my $entry     = $manifest->{_metadata}{$command} // {};
+  my %available = map { $_ => 1 } @{ $entry->{options} // [] };
+
+  return grep { !$manifest->{_scoped}{$_} || $available{$_} } keys %{$metadata};
 }
 
 ########################################################################
@@ -920,11 +929,7 @@ sub new {
 
   if ( @ARGV && $ARGV[0] =~ /^-[[:alpha:]]/xsm ) {
     if ( my $handler = $INTERNAL_COMMANDS{ $ARGV[0] } ) {
-      my $internal_commands = $commands;
-      if ( $args{manifest_tree} && $ARGV[0] eq '-generate-completion' ) {
-        $internal_commands = { map { $_ => $commands->{$_} } keys %{ $args{manifest_tree}{q{}} } };
-      }
-      exit $handler->( $class, $internal_commands, $option_specs );
+      exit $handler->( $class, $commands, $option_specs );
     }
   }
 
@@ -1763,6 +1768,12 @@ sub _cmd_generate_completion {
 ########################################################################
   my ( $class, $commands, $option_specs ) = @_;
 
+  my $manifest = $class->_manifest;
+  if ( $manifest && ( keys %{ $manifest->{_children} } > 1 || keys %{ $manifest->{_scoped} } ) ) {
+    require CLI::Simple::Completion;
+    return CLI::Simple::Completion::generate( $class, $manifest, $option_specs );
+  }
+
   no strict 'refs'; ## no critic
   my $stash = \%{ $class . '::' };
 
@@ -2435,7 +2446,10 @@ complete command path. The root name C<help> is reserved for framework
 help in a hierarchical manifest.
 
 Flat role declarations and legacy commands continue to work.
-Hierarchical shell completion is not part of this implementation.
+For manifest-driven completion, C<-generate-completion> emits a
+standalone Bash completion function using the normalized command tree
+and applicable options. The generated script does not invoke Perl or
+compose roles at completion time.
 
 
 =head2 Loading Multiple Manifests
